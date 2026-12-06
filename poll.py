@@ -459,7 +459,12 @@ def get_emporia_chargers(vue: pyemvue.PyEmVue) -> dict:
                 
     charger_data = {}
     for name, device in charger_by_name.items():
-        power_watts = (charger_power[device.device_gid] * 3600) * 1000
+        # Emporia sends usage None (or no Main channel) when it has no recent reading
+        # for a charger: keep it None (unknown) rather than crash the poll loop.
+        usage = charger_power.get(device.device_gid)
+        power_watts = usage * 3600 * 1000 if usage is not None else None
+        if power_watts is None:
+            print(f"⚠️ {name}: Emporia returned no power reading")
         current_amps = device.ev_charger.charging_rate
         status = device.ev_charger.status
         message = device.ev_charger.message
@@ -479,7 +484,7 @@ def get_emporia_chargers(vue: pyemvue.PyEmVue) -> dict:
         }
 
         # Log charger status
-        power_kw = power_watts / 1000
+        power_kw = (power_watts or 0) / 1000
         logger.debug(f"{name}: {power_kw:.1f}kW | {current_amps}A | Status: {status} | Message: {message}")
 
     return charger_data
@@ -835,7 +840,8 @@ class ChargerEntities:
         if self.unrestricted_shown != (self.unrestricted_until is not None):
             self._show_unrestricted()
         self.current_ha.set_state(charger['current'])
-        self.power_ha.set_state(charger['power'])
+        if charger['power'] is not None:
+            self.power_ha.set_state(charger['power'])
         if self.unrestricted_until is not None and policy_status.startswith("unrestricted"):
             until = datetime.datetime.fromtimestamp(self.unrestricted_until, self.tz)
             policy_status += until.strftime(" until %a %H:%M")
@@ -844,16 +850,23 @@ class ChargerEntities:
             self.last_policy = policy_status
 
 
-def charger_readings(charger_data: dict, entities: Dict[str, ChargerEntities]) -> List[ChargerReading]:
+def charger_readings(charger_data: dict, entities: Dict[str, ChargerEntities],
+                     voltage: float = 240) -> List[ChargerReading]:
     """Emporia charger data -> policy inputs."""
     readings = []
     for name, ch in charger_data.items():
+        on, current = bool(ch['on']), int(ch['current'] or 0)
+        power = ch['power']
+        if power is None:
+            # No reading: assume it draws what it was set to, so a gap in Emporia's
+            # data can't look like an idle (full) car or free up solar budget.
+            power = current * voltage if on else 0
         readings.append(ChargerReading(
             name=name,
             connected=ch['message'] in CONNECTED_MESSAGES,
-            on=bool(ch['on']),
-            current=int(ch['current'] or 0),
-            power_w=float(ch['power'] or 0),
+            on=on,
+            current=current,
+            power_w=float(power),
             max_rate=int(ch.get('max_charging_rate') or 48),
             solar_enabled=entities[name].solar_enabled if name in entities else True,
             unrestricted=entities[name].unrestricted if name in entities else False,
@@ -1062,7 +1075,7 @@ def main() -> None:
             soc=inverter_data['Battery/SOC'],
         )
         now = datetime.datetime.now(pytz.UTC)
-        readings = charger_readings(charger_data, entities)
+        readings = charger_readings(charger_data, entities, policy_config.voltage)
         commands = policy.step(now, flows, readings)
         if dry_run:
             for cmd in commands:
