@@ -1,12 +1,16 @@
 # Emporia Solax Home Assistant Integration
 
+For development, start with [AGENTS.md](AGENTS.md) and the offline policy tests
+in [CONTRIBUTING.md](CONTRIBUTING.md#testing). Test results and live charging
+verification are separate; example schedules are not a deployment prescription.
+
 A Python script that polls data from a Solax solar inverter and Emporia Vue energy monitor to automatically control EV charger current based on available solar excess power. All data is published to MQTT for seamless Home Assistant integration.
 
 ## Features
 
 - **Real-time Solar Monitoring**: Collects live data from Solax inverters including solar production, battery status, and grid interaction
 - **EV Charger Control**: Automatically adjusts Emporia EV charger current based on solar excess power
-- **Battery First**: The cars only get solar that would otherwise be exported (or throttled away), never the battery's charge
+- **Battery-First Policy**: Solar mode reserves the configured battery share; night, Unrestricted and configured partial-solar operation can deliberately draw from battery/grid
 - **Home Assistant Integration**: Publishes all metrics to MQTT with auto-discovery for easy HA setup
 - **Charger Priority**: Multiple chargers share the solar surplus, primary first
 - **Comprehensive Logging**: Detailed status logging with battery time estimates and power flow visualization
@@ -162,8 +166,9 @@ python poll.py <inverter_ip> <serial_number> <mqtt_broker> <primary_charger_name
 - `--timezone`: Timezone for timestamps (e.g., 'America/New_York', 'Europe/London')
 - `--config`: Path to configuration JSON file (default: 'config.json')
 
-- `--dry-run`: Read everything and log what the policy would do, without commanding the chargers or publishing to
-  MQTT. Safe to run next to a live instance.
+- `--dry-run`: Read live inputs and log what the policy would do, without commanding chargers or publishing to
+  MQTT. This still authenticates with Emporia, reads the inverter/cloud, may refresh the token file, and can
+  write logs. It is an authorized live diagnostic, not an offline test. See [AGENTS.md](AGENTS.md).
 
 ### Examples
 
@@ -230,7 +235,7 @@ example a Solax TOU "Battery off" slot over the same hours).
 "Battery off" slot the house battery helps feed it. When it turns off the charger goes back to the solar rules below,
 which switch it off unless the solar budget covers it.
 
-**The rest of the day is solar only, battery first:**
+**Outside night/Unrestricted, apply the configured battery-first solar policy:**
 
 1. **Surplus** = grid export − grid import − battery discharge − any shortfall below `battery_reserve_w` of battery
    charge (while SOC < `battery_full_soc`), averaged over `avg_window_s`. In self-use mode the inverter feeds loads

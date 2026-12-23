@@ -55,11 +55,28 @@ pre-commit install
 
 ## Testing
 
-Currently, the project uses basic syntax checking. For any new features:
+Start with the pure policy scenarios, not a hardware run. In your development
+virtual environment, install the existing test dependencies (`pytest` and `pytz`)
+and run from the repository root:
 
-1. Test manually with your hardware setup
-2. Ensure no syntax errors: `python -m py_compile poll.py`
-3. Test with verbose logging: `python poll.py ... --verbose`
+```bash
+python -m pytest -q -p no:cacheprovider tests
+```
+
+The suite advances a fake clock/site and asserts charger commands, allocation,
+priority, battery protection, holds/restarts and mode transitions. It does not
+contact Emporia, the inverter, MQTT or Home Assistant. Add a regression at that
+boundary when changing policy. See [AGENTS.md](AGENTS.md) for the contracts.
+
+Adapter changes in `poll.py` need fake clients/entities and explicit failure
+cases; policy passes alone do not validate network or telemetry conversion.
+For changed code, run the corresponding syntax, lint and format checks in
+`.github/workflows/ci.yml`. Do not reformat unrelated code.
+
+Do not use `python poll.py ...` as a routine test. Even `--dry-run` contacts live
+systems and can refresh authentication state/write logs. A live diagnostic,
+service restart, policy configuration change or deployment requires its own
+agreed scope and verification of the household outcome.
 
 ## Submitting Changes
 
